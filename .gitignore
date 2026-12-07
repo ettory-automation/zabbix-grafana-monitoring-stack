@@ -1,0 +1,28 @@
+# Ansible
+*.retry
+.ansible/
+
+# Vault
+.vault_pass
+vault_pass.txt
+*.vault_pass
+
+# Molecule
+.molecule/
+.cache/
+molecule/*/molecule.yml.orig
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editores
+.vscode/
+.idea/
+*.swp
+
+# SO
+.DS_Store
+Thumbs.db

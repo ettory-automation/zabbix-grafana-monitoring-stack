@@ -1,0 +1,18 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_connection: community.docker.docker
+  tasks:
+    - name: Verificar se o processo zabbix_server esta rodando
+      ansible.builtin.command: pgrep -x zabbix_server
+      register: zabbix_process
+      changed_when: false
+      failed_when: zabbix_process.rc != 0
+
+    - name: Verificar se zabbix-server esta realizando listening na porta 10051
+      ansible.builtin.wait_for:
+        port: 10051
+        host: 127.0.0.1
+        timeout: 10

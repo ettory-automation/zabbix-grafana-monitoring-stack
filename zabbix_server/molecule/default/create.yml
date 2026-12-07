@@ -1,0 +1,35 @@
+---
+- name: Create
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Criar container de teste
+      community.docker.docker_container:
+        name: "{{ item.name }}"
+        image: "{{ item.image }}"
+        state: started
+        privileged: true
+        command: ""
+        cgroupns_mode: host
+        volumes:
+          - /sys/fs/cgroup:/sys/fs/cgroup:rw
+        tmpfs:
+          - /run
+          - /run/lock
+      loop: "{{ molecule_yml.platforms }}"
+      register: server
+
+    - name: Popular instance_conf com dados de conexão
+      ansible.builtin.set_fact:
+        instance_conf: "{{ instance_conf | default([]) + [{'instance': item.item.name, 'ansible_connection': 'community.docker.docker'}] }}"
+      loop: "{{ server.results }}"
+
+    - name: Gravar instance_conf persistente
+      ansible.builtin.copy:
+        content: |
+          # Molecule managed
+
+          {{ instance_conf | to_json | from_json | to_yaml }}
+        dest: "{{ molecule_instance_config }}"
+        mode: "0600"

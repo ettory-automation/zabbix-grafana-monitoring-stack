@@ -1,0 +1,62 @@
+---
+- name: Instalar dependencias para o repositorio do Grafana
+  ansible.builtin.apt:
+    name:
+      - apt-transport-https
+      - software-properties-common
+      - gnupg2
+      - curl
+      - ca-certificates
+    state: present
+    update_cache: true
+
+- name: Criar diretorio de keyrings apt
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: '0755'
+
+- name: Baixar e instalar chave GPG do Grafana
+  ansible.builtin.shell: |
+    set -o pipefail
+    curl -fsSL https://apt.grafana.com/gpg.key | gpg --dearmor -o /etc/apt/keyrings/grafana.gpg
+  args:
+    executable: /bin/bash
+    creates: /etc/apt/keyrings/grafana.gpg
+
+- name: Adicionar repositorio oficial do Grafana
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main"
+    state: present
+    filename: grafana
+
+- name: Atualizar cache apt
+  ansible.builtin.apt:
+    update_cache: true
+
+- name: Instalar pacote do Grafana
+  ansible.builtin.apt:
+    name: grafana
+    state: present
+
+- name: Configurar grafana.ini via template
+  ansible.builtin.template:
+    src: grafana.ini.j2
+    dest: /etc/grafana/grafana.ini
+    owner: root
+    group: grafana
+    mode: '0640'
+  notify: Restart grafana-server
+
+- name: Garantir grafana-server habilitado e rodando
+  ansible.builtin.systemd:
+    name: grafana-server
+    state: started
+    enabled: true
+
+- name: Aguardar Grafana responder na porta HTTP
+  ansible.builtin.wait_for:
+    port: "{{ grafana_http_port }}"
+    host: 127.0.0.1
+    delay: 2
+    timeout: 30

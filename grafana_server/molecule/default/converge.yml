@@ -1,0 +1,10 @@
+---
+- name: Converge
+  hosts: all
+  become: true
+  vars:
+    grafana_admin_password: "senha_apenas_para_teste_local"
+  tasks:
+    - name: Apply role under test
+      ansible.builtin.include_role:
+        name: grafana_server

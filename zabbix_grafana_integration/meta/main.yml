@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  author: Ettory Martins de Souza
+  description: Integração entre Zabbix Server e Grafana Server
+  role_name: grafana_server
+  namespace: observability_automations
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+
+  galaxy_tags: []
+
+dependencies: []

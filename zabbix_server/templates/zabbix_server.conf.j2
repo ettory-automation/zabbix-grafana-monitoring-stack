@@ -1,0 +1,8 @@
+# Gerenciado via Ansible (role zabbix_server) - não editar manualmente.
+# Referência completa de parâmetros: https://www.zabbix.com/documentation/current/en/manual/appendix/config/zabbix_server
+
+DBHost=localhost
+DBName=zabbix
+DBUser={{ zabbix_db_user }}
+DBPassword={{ zabbix_db_password }}
+LogFile=/var/log/zabbix/zabbix_server.log

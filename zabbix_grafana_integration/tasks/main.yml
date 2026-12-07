@@ -1,0 +1,215 @@
+---
+- name: Verificar se o datasource do Zabbix ja foi provisionado
+  ansible.builtin.stat:
+    path: "{{ grafana_zabbix_datasource_file }}"
+  register: zabbix_datasource_file
+
+- name: Instalar plugin Zabbix para o Grafana
+  ansible.builtin.command: grafana cli --homepath /usr/share/grafana plugins install {{ grafana_zabbix_plugin_name }}
+  args:
+    creates: "{{ grafana_zabbix_plugin_dir }}"
+  notify: Restart grafana-server pos integracao
+
+- name: Aplicar restart do Grafana imediatamente apos instalar o plugin
+  ansible.builtin.meta: flush_handlers
+
+- name: Autenticar na API do Zabbix como administrador
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "user.login"
+      params:
+        username: "{{ zabbix_api_admin_user }}"
+        password: "{{ zabbix_api_admin_password }}"
+      id: 1
+    status_code: 200
+  register: zbx_auth
+  when: not zabbix_datasource_file.stat.exists
+  no_log: true
+
+- name: Definir token de sessao da API do Zabbix
+  ansible.builtin.set_fact:
+    zbx_auth_token: "{{ zbx_auth.json.result }}"
+  when: not zabbix_datasource_file.stat.exists
+
+- name: Buscar grupo de hosts de referencia no Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ zbx_auth_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "hostgroup.get"
+      params:
+        filter:
+          name: "{{ zabbix_integration_hostgroup }}"
+      id: 1
+    status_code: 200
+  register: zbx_hostgroup
+  when: not zabbix_datasource_file.stat.exists
+
+- name: Buscar role de usuario padrao no Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ zbx_auth_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "role.get"
+      params:
+        filter:
+          name: "{{ zabbix_integration_role }}"
+      id: 1
+    status_code: 200
+  register: zbx_role
+  when: not zabbix_datasource_file.stat.exists
+
+- name: Verificar se o grupo de usuarios de integracao ja existe
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ zbx_auth_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "usergroup.get"
+      params:
+        filter:
+          name: "{{ zabbix_integration_usergroup }}"
+      id: 1
+    status_code: 200
+  register: zbx_usergroup_check
+  when: not zabbix_datasource_file.stat.exists
+
+- name: Criar grupo de usuarios de integracao com permissao somente leitura
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ zbx_auth_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "usergroup.create"
+      params:
+        name: "{{ zabbix_integration_usergroup }}"
+        hostgroup_rights:
+          - id: "{{ zbx_hostgroup.json.result[0].groupid }}"
+            permission: 2
+      id: 1
+    status_code: 200
+  register: zbx_usergroup_create
+  when:
+    - not zabbix_datasource_file.stat.exists
+    - zbx_usergroup_check.json.result | length == 0
+
+- name: Definir id do grupo de usuarios de integracao
+  ansible.builtin.set_fact:
+    zbx_usergroup_id: >-
+      {{ zbx_usergroup_create.json.result.usrgrpids[0]
+         if (zbx_usergroup_create.json is defined and zbx_usergroup_create.json.result is defined)
+         else zbx_usergroup_check.json.result[0].usrgrpid }}
+  when: not zabbix_datasource_file.stat.exists
+
+- name: Verificar se o usuario de integracao ja existe
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ zbx_auth_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "user.get"
+      params:
+        filter:
+          username: "{{ zabbix_integration_username }}"
+      id: 1
+    status_code: 200
+  register: zbx_user_check
+  when: not zabbix_datasource_file.stat.exists
+
+- name: Criar usuario de integracao do Grafana no Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ zbx_auth_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "user.create"
+      params:
+        username: "{{ zabbix_integration_username }}"
+        passwd: "{{ zabbix_integration_user_password }}"
+        roleid: "{{ zbx_role.json.result[0].roleid }}"
+        usrgrps:
+          - usrgrpid: "{{ zbx_usergroup_id }}"
+      id: 1
+    status_code: 200
+  register: zbx_user_create
+  when:
+    - not zabbix_datasource_file.stat.exists
+    - zbx_user_check.json.result | length == 0
+  no_log: true
+
+- name: Definir id do usuario de integracao
+  ansible.builtin.set_fact:
+    zbx_user_id: >-
+      {{ zbx_user_create.json.result.userids[0]
+         if (zbx_user_create.json is defined and zbx_user_create.json.result is defined)
+         else zbx_user_check.json.result[0].userid }}
+  when: not zabbix_datasource_file.stat.exists
+
+- name: Criar token de API para o usuario de integracao
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ zbx_auth_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "token.create"
+      params:
+        name: "{{ zabbix_integration_token_name }}"
+        userid: "{{ zbx_user_id }}"
+      id: 1
+    status_code: 200
+  register: zbx_token_create
+  when: not zabbix_datasource_file.stat.exists
+
+- name: Gerar valor do token de API
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ zbx_auth_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "token.generate"
+      params:
+        - "{{ zbx_token_create.json.result.tokenids[0] }}"
+      id: 1
+    status_code: 200
+  register: zbx_token_generate
+  when: not zabbix_datasource_file.stat.exists
+
+- name: Provisionar datasource do Zabbix no Grafana
+  ansible.builtin.template:
+    src: zabbix_datasource.yml.j2
+    dest: "{{ grafana_zabbix_datasource_file }}"
+    owner: root
+    group: grafana
+    mode: "0640"
+  when: not zabbix_datasource_file.stat.exists
+  notify: Restart grafana-server pos integracao

@@ -1,0 +1,11 @@
+---
+- name: Converge
+  hosts: all
+  gather_facts: true
+  vars:
+    ansible_connection: community.docker.docker
+    zabbix_db_password: "12345678"
+  tasks:
+    - name: Apply role under test
+      ansible.builtin.include_role:
+        name: zabbix_server

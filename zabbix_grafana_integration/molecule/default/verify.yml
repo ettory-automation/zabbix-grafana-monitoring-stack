@@ -1,0 +1,28 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  vars:
+    grafana_admin_password: "senha_apenas_para_teste_local"
+  tasks:
+    - name: Verificar se o plugin Zabbix foi instalado no Grafana
+      ansible.builtin.stat:
+        path: /var/lib/grafana/plugins/alexanderzobnin-zabbix-app
+      register: zabbix_plugin_dir
+      failed_when: not zabbix_plugin_dir.stat.exists
+
+    - name: Verificar se o arquivo de datasource foi provisionado
+      ansible.builtin.stat:
+        path: /etc/grafana/provisioning/datasources/zabbix.yml
+      register: zabbix_datasource_file
+      failed_when: not zabbix_datasource_file.stat.exists
+
+    - name: Verificar se o datasource Zabbix esta registrado no Grafana
+      ansible.builtin.uri:
+        url: "http://localhost:3000/api/datasources/name/Zabbix"
+        method: GET
+        user: admin
+        password: "{{ grafana_admin_password }}"
+        force_basic_auth: true
+        status_code: 200
+      register: grafana_datasource_check

@@ -1,0 +1,212 @@
+---
+- name: Instalar repositorio do Zabbix
+  ansible.builtin.apt:
+    deb: "{{ zabbix_repo_base_url }}/{{ zabbix_release_deb }}"
+    state: present
+
+- name: Instalar dependencias para repositorio MariaDB
+  ansible.builtin.apt:
+    name:
+      - curl
+      - gnupg
+      - ca-certificates
+    state: present
+    update_cache: true
+
+- name: Criar diretorio de keyrings apt
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: '0755'
+
+- name: Baixar e instalar chave GPG do MariaDB
+  ansible.builtin.get_url:
+    url: https://supplychain.mariadb.com/mariadb-keyring-2019.gpg
+    dest: /etc/apt/keyrings/mariadb-keyring.pgp
+    mode: '0644'
+
+- name: Adicionar repositorio oficial do MariaDB
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/mariadb-keyring.pgp] https://deb.mariadb.org/{{ mariadb_version }}/ubuntu {{ ansible_distribution_release }} main"
+    state: present
+    filename: mariadb
+
+- name: Atualizar cache apt
+  ansible.builtin.apt:
+    update_cache: true
+
+- name: Garantir versao do MariaDB do repositorio oficial
+  ansible.builtin.apt:
+    name: mariadb-server
+    state: present
+  notify: Restart mariadb
+
+- name: Instalar pacotes do Zabbix Server e dependencias
+  ansible.builtin.apt:
+    name:
+      - zabbix-server-mysql
+      - zabbix-frontend-php
+      - zabbix-apache-conf
+      - zabbix-sql-scripts
+      - zabbix-agent
+      - mariadb-server
+      - python3-pymysql
+    state: present
+
+- name: Instalar dependencias para o repositorio PHP
+  ansible.builtin.apt:
+    name:
+      - software-properties-common
+      - ca-certificates
+      - apt-transport-https
+      - lsb-release
+    state: present
+
+- name: Adicionar repositorio PPA do PHP (ondrej/php)
+  ansible.builtin.apt_repository:
+    repo: "ppa:ondrej/php"
+    state: present
+    update_cache: true
+
+- name: Instalar PHP 8.2 e extensoes exigidas pelo Zabbix
+  ansible.builtin.apt:
+    name:
+      - php8.2
+      - libapache2-mod-php8.2
+      - php8.2-mysqli
+      - php8.2-gd
+      - php8.2-xml
+      - php8.2-bcmath
+      - php8.2-mbstring
+      - php8.2-ldap
+      - php8.2-gmp
+      - php8.2-common
+    state: present
+
+- name: Trocar modulo PHP ativo no Apache para 8.2
+  ansible.builtin.shell: |
+    set -e
+    a2dismod php8.1 2>/dev/null || true
+    a2enmod php8.2
+  args:
+    executable: /bin/bash
+  register: php_module_switch
+  changed_when: "'Enabling module php8.2' in php_module_switch.stdout or 'Module php8.1 disabled' in php_module_switch.stdout"
+  notify: Restart apache2
+
+- name: Garantir execucao MySQL
+  ansible.builtin.systemd:
+    name: mariadb
+    state: started
+    enabled: true
+
+- name: Criar banco de dados do Zabbix
+  community.mysql.mysql_db:
+    name: "{{ zabbix_db_name }}"
+    encoding: utf8mb4
+    collation: utf8mb4_bin
+    state: present
+    login_unix_socket: /var/run/mysqld/mysqld.sock
+
+- name: Criar usuario do Zabbix no MySQL
+  community.mysql.mysql_user:
+    name: "{{ zabbix_db_user }}"
+    password: "{{ zabbix_db_password }}"
+    priv: "{{ zabbix_db_name }}.*:ALL"
+    host: localhost
+    state: present
+    login_unix_socket: /var/run/mysqld/mysqld.sock
+  no_log: true
+
+- name: Verificar se o schema do Zabbix ja foi importado
+  ansible.builtin.stat:
+    path: /var/lib/zabbix_schema_imported
+  register: zabbix_schema_marker
+
+- name: Permitir criacao de functions/triggers com binlog ativo
+  community.mysql.mysql_variables:
+    variable: log_bin_trust_function_creators
+    value: 1
+    login_unix_socket: /var/run/mysqld/mysqld.sock
+  when: not zabbix_schema_marker.stat.exists
+
+- name: Importar schema inicial do Zabbix
+  ansible.builtin.shell: |
+    set -o pipefail
+    zcat /usr/share/zabbix/sql-scripts/mysql/server.sql.gz | \
+        mysql --default-character-set=utf8mb4 \
+            -u{{ zabbix_db_user }} -p{{ zabbix_db_password }} \
+            {{ zabbix_db_name }}
+  args:
+    executable: /bin/bash
+    creates: /var/lib/zabbix_schema_imported
+  no_log: true
+
+- name: Marcar schema como importado
+  ansible.builtin.file:
+    path: /var/lib/zabbix_schema_imported
+    state: touch
+    mode: '0644'
+    owner: 'root'
+  when: not zabbix_schema_marker.stat.exists
+
+- name: Reverter log_bin_trust_functions_creators apos import de schema
+  community.mysql.mysql_variables:
+    variable: log_bin_trust_function_creators
+    value: 0
+    login_unix_socket: /var/run/mysqld/mysqld.sock
+  when: not zabbix_schema_marker.stat.exists
+
+- name: Configurar zabbix_server.conf via template
+  ansible.builtin.template:
+    src: zabbix_server.conf.j2
+    dest: /etc/zabbix/zabbix_server.conf
+    owner: 'zabbix'
+    mode: '0640'
+  notify: Restart zabbix-server
+
+- name: Configurar zabbix.conf.php (frontend) via template
+  ansible.builtin.template:
+    src: zabbix.conf.php.j2
+    dest: /etc/zabbix/web/zabbix.conf.php
+    owner: 'www-data'
+    group: 'www-data'
+    mode: '0640'
+  notify: Restart apache2
+
+- name: Garantir zabbix-agent e apache2 habilitados e rodando
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - zabbix-agent
+    - apache2
+
+- name: Habilitar zabbix-server no boot
+  ansible.builtin.systemd:
+    name: zabbix-server
+    enabled: true
+
+- name: Verificar se zabbix-server esta respondendo na porta
+  ansible.builtin.wait_for:
+    port: "{{ zabbix_srv_port }}"
+    host: 127.0.0.1
+    timeout: 2
+  register: zabbix_already_running
+  ignore_errors: true
+
+- name: Iniciar zabbix-server (sem aguardar confirmacao do systemd - incidente conhecido ZBX-22244)
+  ansible.builtin.command: systemctl start zabbix-server # noqa: command-instead-of-module
+  async: 20
+  poll: 0
+  changed_when: true
+  when: zabbix_already_running is failed
+
+- name: Aguardar zabbix-server responder na porta
+  ansible.builtin.wait_for:
+    port: "{{ zabbix_srv_port }}"
+    host: 127.0.0.1
+    delay: 3
+    timeout: 30
+  when: zabbix_already_running is failed

@@ -1,0 +1,10 @@
+---
+- name: Provisionar stack de monitoramento Zabbix + Grafana
+  hosts: monitoring_servers
+  become: true
+  vars_files:
+    - group_vars/all/vault.yml
+  roles:
+    - zabbix_server
+    - grafana_server
+    - zabbix_grafana_integration

@@ -1,0 +1,14 @@
+# Gerenciado via Ansible (role zabbix_grafana_integration) - não editar manualmente.
+apiVersion: 1
+
+datasources:
+  - name: {{ grafana_zabbix_datasource_name }}
+    type: alexanderzobnin-zabbix-datasource
+    access: proxy
+    url: {{ zabbix_api_url }}
+    isDefault: false
+    jsonData:
+      authType: token
+    secureJsonData:
+      apiToken: "{{ zbx_token_generate.json.result[0].token }}"
+    editable: false

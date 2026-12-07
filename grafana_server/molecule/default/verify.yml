@@ -1,0 +1,16 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Verificar se o processo grafana-server esta rodando
+      ansible.builtin.command: pgrep -f grafana
+      register: grafana_process
+      changed_when: false
+      failed_when: grafana_process.rc != 0
+
+    - name: Verificar se Grafana esta escutando na porta HTTP
+      ansible.builtin.wait_for:
+        port: 3000
+        host: 127.0.0.1
+        timeout: 10

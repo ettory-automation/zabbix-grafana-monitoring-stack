@@ -1,0 +1,27 @@
+<?php
+// Gerenciado via Ansible (role zabbix_server) - não editar manualmente.
+
+global $DB;
+
+$DB['TYPE']     = 'MYSQL';
+$DB['SERVER']   = '{{ zabbix_db_host }}';
+$DB['PORT']     = '0';
+$DB['DATABASE'] = '{{ zabbix_db_name }}';
+$DB['USER']     = '{{ zabbix_db_user }}';
+$DB['PASSWORD'] = '{{ zabbix_db_password }}';
+
+$DB['SCHEMA'] = '';
+$DB['ENCRYPTION']  = false;
+$DB['KEY_FILE']    = '';
+$DB['CERT_FILE']   = '';
+$DB['CA_FILE']     = '';
+$DB['VERIFY_HOST'] = false;
+$DB['CIPHER_LIST'] = '';
+
+$DB['DOUBLE_IEEE754'] = true;
+
+$ZBX_SERVER      = '{{ zabbix_srv }}';
+$ZBX_SERVER_PORT = '{{ zabbix_srv_port }}';
+$ZBX_SERVER_NAME = '';
+
+$IMAGE_FORMAT_DEFAULT = IMAGE_FORMAT_PNG;
